@@ -29,6 +29,11 @@ LongCtrlState = structs.CarControl.Actuators.LongControlState
 
 SAVE_INTERVAL_FRAMES = 6000  # 60 s, as MVL
 
+# MVL mirrors the driver's pedal onto PCM_GAS/PCM_SPEED during a gas override. On the serial steering MDX the PCM
+# cancels cruise ~0.35 s after that starts (drive log 2026-11-22 15:08:24-31: five SET attempts with the gas held, each
+# dropped ACC_STATUS 0.4 s later; mapped mode, which sends 0/0 during overrides, never does). So send 0/0 instead.
+MIRROR_DRIVER_GAS = False
+
 # learned values: default, (min, max) -- MVL's defaults and runtime clips
 LEARNED = {
   "average_factor":       (0.5, (0.02, 1.0)),
@@ -311,7 +316,7 @@ class NidecAdaptiveLongitudinal:
     alpha_eff = low_w * self.speedalpha_low + (1.0 - low_w) * self.speedalpha
     gas_accel = 0.0
     if not CC.longActive:
-      if CC.enabled and out.gasPressed and car_gas_available:
+      if MIRROR_DRIVER_GAS and CC.enabled and out.gasPressed and car_gas_available:
         # driver-gas override: mirror the applied pedal onto the wire instead of zeroing it, so the PCM's pedal
         # tracker stays wound to the true operating point through the override
         pcm_speed = float(np.clip(out.vEgo, 0.0, 100.0))
@@ -431,7 +436,7 @@ class NidecAdaptiveLongitudinal:
       if apply_brake > 0:  # prevent fault from concurrent gas + brake
         pcm_speed = 0.0
         self.new_accel = 0
-      if CS.out.gasPressed and not car_gas_available:
+      if CS.out.gasPressed and not (MIRROR_DRIVER_GAS and car_gas_available):
         self.new_accel = 0
 
       # openpilot brake release: the gas channel restarts from a dead state, open a recovery window

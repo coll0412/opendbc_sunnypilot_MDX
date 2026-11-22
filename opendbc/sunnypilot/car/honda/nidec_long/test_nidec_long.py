@@ -136,6 +136,22 @@ class TestAdaptive(unittest.TestCase):
     self.assertAlmostEqual(CI.CC.nidec_adaptive.speedfactor, 2.5, places=4)
     self.assertAlmostEqual(CI.CC.nidec_adaptive.gasfactor, 1.7, places=4)
 
+  def test_driver_gas_override_sends_zero(self):
+    # 2026-11-22 15:08 log: mirroring the pedal during a gas override made the MDX PCM cancel cruise in ~0.35 s
+    from types import SimpleNamespace
+    from opendbc.car.honda.values import CarControllerParams
+    CP, CP_SP = get_params()
+    apply_mode(CP, CP_SP, 2)
+    ctrl = adaptive_mod.NidecAdaptiveLongitudinal(CP, CarControllerParams(CP), MemoryStore())
+    car_state = structs.CarState(vEgo=20.0, gasPressed=True)
+    CS = SimpleNamespace(out=car_state, car_gas=60.0, car_gas_available=True, engine_rpm=1500.0)
+    CC = structs.CarControl(enabled=True, longActive=False)
+    for frame in range(100):
+      out = ctrl.update(CC.as_reader(), CS, frame)
+      self.assertEqual(out.pcm_speed, 0.0)
+      self.assertEqual(out.pcm_gas, 0)
+      self.assertEqual(out.set_me_x01, 1)
+
   def test_failure_falls_back_to_mapped(self):
     CP, CP_SP = get_params()
     apply_mode(CP, CP_SP, 2)
