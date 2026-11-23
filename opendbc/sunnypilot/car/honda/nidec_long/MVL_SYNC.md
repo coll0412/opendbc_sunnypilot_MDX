@@ -8,7 +8,7 @@ Ported from the MVL fork (mvl-boston/openpilot), `opendbc_repo/opendbc/car/honda
 | `compute_gb_honda_nidec` (creep factor), `actuator_hysteresis`, `brake_pump_hysteresis` | module functions of the same names |
 | `__init__` learned values read from `Honda*Params` (lines ~147-245) | `LEARNED` table + `load_state()` (one JSON record) |
 | `nidec_pid` / `brake_pid` construction (~155-169) | `__init__` |
-| update: pitch / hill brake, wind brake, nidec_pid, windfactor/gasfactor ratchets (270-332) | `update()` first block |
+| update: pitch / hill brake, wind brake, nidec_pid, windfactor/gasfactor ratchets (270-332) | `update()` first block (windfactor removed, see below) |
 | brake hysteresis + `rate_limit(..., 3 * DT_CTRL)` (343-348) | `update()` |
 | launch governor (383-460) | `update()` launch block |
 | gas recovery windows (461-473) | `update()` |
@@ -23,6 +23,9 @@ Ported from the MVL fork (mvl-boston/openpilot), `opendbc_repo/opendbc/car/honda
 
 Not ported: Bosch paths, lateral `latFactors` learner, MVL's reuse of actuator output fields for debugging
 (`speed=nidec_pid_factor`, `gas=average_factor`, ...); learned values are logged with carlog instead.
+**Deliberate departures:** MVL's learned `windfactor` (scaling both its v^2 gas-side drag table and openpilot's linear
+brake-side `wind_brake`) is replaced by a measured MDX road-load curve, `coast_decel()` / `powered_road_load()` with
+COAST_C/COAST_K/ROLLING_C (from mdx-port/tools/mdx_coastdown.py). The driver-gas mirror is disabled (MIRROR_DRIVER_GAS).
 Kept from sunnypilot instead of MVL: `pcm_override = True` in BRAKE_COMMAND, NIDEC_ACCEL_MAX 1.6 (MVL 2.0).
 
 ## Re-sync with a newer MVL

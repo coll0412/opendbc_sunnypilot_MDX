@@ -6,7 +6,8 @@ What it does, in short (MVL's comments carry the field evidence):
 - openpilot's longitudinal PID runs as pure feedforward (kiV = 0, set by apply_mode); a local integrator that can only
   REDUCE accel (pos_limit 0) corrects overshoot, so there is no positive wind-up
 - PCM_SPEED = vEgo + speedfactor * accel + speedalpha (two speed bands), learned against the measured response
-- PCM_GAS from accel + hill + learned wind drag, scaled by a learned gas factor, then through a feedforward model of
+- PCM_GAS from accel + hill + measured road load (COAST_* below, replaces MVL's learned windfactor), scaled by a
+  learned gas factor, then through a feedforward model of
   the PCM's own smoothing (average_factor), with a rise clip and recovery windows after brake/override/launch
 - launch governor from standstill, extra brake PID, learned saturation accel
 - learned values persist through an injected store (one JSON param on the device)
@@ -34,6 +35,26 @@ SAVE_INTERVAL_FRAMES = 6000  # 60 s, as MVL
 # dropped ACC_STATUS 0.4 s later; mapped mode, which sends 0/0 during overrides, never does). So send 0/0 instead.
 MIRROR_DRIVER_GAS = False
 
+# Road load, replacing MVL's learned windfactor. Measured MDX coast-down (mdx-port/tools/mdx_coastdown.py, 99 drive-log
+# files, ~108 s of settled coasting, grade corrected, 2026-11-22): decel = COAST_C + COAST_K * v^2, consistent from ~5 to
+# 70 mph and stable to the filter settings (c 0.33-0.35, k 2.7-2.9e-4). MVL's v^2 table had k = 2.72e-4 but no constant,
+# and its windfactor (also scaling openpilot's LINEAR brake-side table, and only allowed to grow while braking) ran away
+# to its 3.0 cap on the MDX: ~1.77 m/s^2 of "free" slowing at 65 mph vs 0.58 measured, which delayed braking at speed.
+COAST_C = 0.336      # m/s^2, rolling resistance + engine/driveline braking in gear (what lifting off gives you)
+COAST_K = 2.86e-4    # 1/m, aerodynamic drag
+ROLLING_C = 0.11     # m/s^2, rolling resistance only: the engine-braking part disappears under throttle
+COAST_TAPER_BP = [0.5, 2.0]  # m/s, below ~4 mph creep takes over (no data there): blend the free slowing out
+
+
+def coast_decel(v_ego: float) -> float:
+  """Slowing (m/s^2) the car gets for free when neither gas nor brake is applied."""
+  return (COAST_C + COAST_K * v_ego ** 2) * float(np.interp(v_ego, COAST_TAPER_BP, [0.0, 1.0]))
+
+
+def powered_road_load(v_ego: float) -> float:
+  """Drag (m/s^2) the engine has to overcome while driving."""
+  return ROLLING_C + COAST_K * v_ego ** 2
+
 # learned values: default, (min, max) -- MVL's defaults and runtime clips
 LEARNED = {
   "average_factor":       (0.5, (0.02, 1.0)),
@@ -42,7 +63,6 @@ LEARNED = {
   "gas_alpha":            (0.0, (-3.0, 3.0)),
   "gasfactor":            (1.0, (0.1, 5.0)),
   "gasfactor_low":        (1.0, (0.1, 5.0)),
-  "windfactor":           (1.0, (0.1, 3.0)),
   "speedfactor":          (4.0, (0.01, 99.0)),
   "speedalpha":           (0.0, (-10.0, 10.0)),
   "speedfactor_low":      (4.0, (0.01, 99.0)),
@@ -120,7 +140,6 @@ class NidecAdaptiveLongitudinal:
     self.gasfactor_before_gasmax = self.gasfactor_nomaxspeed = self.gasfactor
     self.gasfactor_low_before_gasmax = self.gasfactor_low_nomaxspeed = self.gasfactor_low
     self.gas_alpha_nomaxspeed = self.gas_alpha
-    self.windfactor_before_gasmax = self.windfactor_before_brake = self.windfactor
     self.brake_pid_factor_non_lowspeed = self.brake_pid_factor
 
     self.pitch = 0.0
@@ -179,10 +198,9 @@ class NidecAdaptiveLongitudinal:
       self.pitch = CC.orientationNED[1]
     hill_brake = math.sin(self.pitch) * ACCELERATION_DUE_TO_GRAVITY
 
-    # wind brake from air resistance decel at high speed
-    wind_brake = float(np.interp(out.vEgo, [0.0, 2.3, 35.0], [0.001, 0.002, 0.15])) * self.windfactor  # not in m/s2 units
+    # free slowing from road load, in brake units (1.0 ~ 4.8 m/s^2): subtracted from the brake request
+    wind_brake = coast_decel(out.vEgo) / 4.8
 
-    prior_windfactor = self.windfactor
     if CC.longActive:
       if (actuators.longControlState in (LongCtrlState.pid, LongCtrlState.stopping)) and \
          (out.vEgo > 1e-5 or actuators.accel > 1e-5) and (not out.stockAeb) and (not out.gasPressed):
@@ -193,29 +211,19 @@ class NidecAdaptiveLongitudinal:
         self.accel = actuators.accel + self.nidec_pid_factor
         adjust_accel = self.accel + hill_brake
 
-        gas_error = self.accel - out.aEgo
-        wind_learn_speed = 1000
-        wind_adjust = 1 + wind_brake / wind_learn_speed
-        self.windfactor = float(np.clip(self.windfactor * (wind_adjust if (gas_error > 0) else 1.0 / wind_adjust), 0.1, 3.0))
         gas_pedal_force = self.accel
-        if gas_pedal_force <= 0.0:  # don't reduce windfactor while braking, allow increases
-          self.windfactor = max(self.windfactor, self.windfactor_before_brake)
-        else:
-          self.windfactor_before_brake = self.windfactor
         if out.vEgo < out.cruiseState.speed - 2.:
           # drop to max values when not near speed limit
           self.gasfactor = self.gasfactor_nomaxspeed
           self.gasfactor_low = self.gasfactor_low_nomaxspeed
           self.gas_alpha = self.gas_alpha_nomaxspeed
         if gas_pedal_force >= P.BOSCH_ACCEL_MAX:
-          # don't increase gasfactor nor windfactor at accel max, allow decreases
+          # don't increase gasfactor at accel max, allow decreases
           self.gasfactor = min(self.gasfactor, self.gasfactor_before_gasmax)
           self.gasfactor_low = min(self.gasfactor_low, self.gasfactor_low_before_gasmax)
-          self.windfactor = min(self.windfactor, self.windfactor_before_gasmax)
         else:
           self.gasfactor_before_gasmax = self.gasfactor
           self.gasfactor_low_before_gasmax = self.gasfactor_low
-          self.windfactor_before_gasmax = self.windfactor
       else:
         self.accel = actuators.accel + self.nidec_pid_factor
         adjust_accel = self.accel + hill_brake
@@ -237,8 +245,6 @@ class NidecAdaptiveLongitudinal:
     # *** apply brake hysteresis, rate limit after the enable check ***
     pre_limit_brake, self.braking, self.brake_steady = actuator_hysteresis(brake, self.braking, self.brake_steady)
     self.brake_last = rate_limit(pre_limit_brake, self.brake_last, -2., 3 * DT_CTRL)
-
-    wind_brake_ms2 = float(np.interp(out.vEgo, [0.0, 13.4, 22.4, 31.3, 40.2], [0.000, 0.049, 0.136, 0.267, 0.441]))  # m/s2
 
     # launch governor state machine: window from engaged standstill with a positive plan until moving (>1.5 m/s) or
     # timeout. Measurements per tick, learner updates once at a clean window exit
@@ -331,7 +337,7 @@ class NidecAdaptiveLongitudinal:
       else:
         speed_lead = float(sf_eff * self.accel + alpha_eff)
       pcm_speed = float(np.clip(out.vEgo + speed_lead, 0.0, 100.0))
-      gas_accel = adjust_accel + wind_brake_ms2 * self.windfactor
+      gas_accel = adjust_accel + powered_road_load(out.vEgo)
       gf_eff = low_w * self.gasfactor_low + (1.0 - low_w) * self.gasfactor
       pcm_accel = int(np.clip((self.gas_alpha + gas_accel * gf_eff / 1.44) / max_accel, 0.0, 1.0) * P.NIDEC_GAS_MAX)
     max_speedcontrol = pcm_speed > 99.999
@@ -413,7 +419,6 @@ class NidecAdaptiveLongitudinal:
         self.speedfactor_low = min(prior_speedfactor_low, self.speedfactor_low)
         self.speedalpha = min(prior_speedalpha, self.speedalpha)
         self.speedalpha_low = min(prior_speedalpha_low, self.speedalpha_low)
-        self.windfactor = min(prior_windfactor, self.windfactor)
 
     # ---- brake (sent every other frame) ----
     if frame % 2 == 0:

@@ -152,6 +152,23 @@ class TestAdaptive(unittest.TestCase):
       self.assertEqual(out.pcm_gas, 0)
       self.assertEqual(out.set_me_x01, 1)
 
+  def test_road_load_curve(self):
+    # measured MDX coast-down: ~0.36 m/s^2 at 20 mph, ~0.58 at 65 mph; tapered out below ~4 mph (creep)
+    self.assertAlmostEqual(adaptive_mod.coast_decel(20 / 2.23694), 0.359, places=2)
+    self.assertAlmostEqual(adaptive_mod.coast_decel(65 / 2.23694), 0.577, places=2)
+    self.assertEqual(adaptive_mod.coast_decel(0.0), 0.0)
+    self.assertLess(adaptive_mod.powered_road_load(29.0), adaptive_mod.coast_decel(29.0))  # no engine braking under throttle
+    self.assertNotIn("windfactor", adaptive_mod.LEARNED)
+
+  def test_old_state_with_windfactor_loads(self):
+    # learned state saved before the windfactor removal still loads; the extra key is ignored
+    CP, CP_SP = get_params()
+    apply_mode(CP, CP_SP, 2)
+    store = MemoryStore(make_record({"windfactor": 2.99, "speedfactor": 14.1}))
+    CI, _ = drive(CP, CP_SP, store, frames=2, accel=0.0)
+    self.assertAlmostEqual(CI.CC.nidec_adaptive.speedfactor, 14.1, places=3)
+    self.assertFalse(hasattr(CI.CC.nidec_adaptive, "windfactor"))
+
   def test_failure_falls_back_to_mapped(self):
     CP, CP_SP = get_params()
     apply_mode(CP, CP_SP, 2)
