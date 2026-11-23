@@ -15,6 +15,7 @@ from opendbc.sunnypilot.car.honda.eps_mod import EpsModCarController
 from opendbc.sunnypilot.car.honda.nidec_long import NidecLongMode, get_mode as get_nidec_long_mode
 from opendbc.sunnypilot.car.honda.nidec_long.mapped import mapped_pcm_commands
 from opendbc.sunnypilot.car.honda.nidec_long.adaptive import NidecAdaptiveLongitudinal
+from opendbc.sunnypilot.car.honda.nidec_long.coast_logger import CoastDetector
 
 VisualAlert = structs.CarControl.HUDControl.VisualAlert
 LongCtrlState = structs.CarControl.Actuators.LongControlState
@@ -167,6 +168,7 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
     self.nidec_adaptive = None
     self.nidec_adaptive_failed = False
     self.nidec_long_store = None
+    self.coast_detector = CoastDetector()  # its .sink (CSV writer) is injected by the openpilot side
 
   def update(self, CC, CC_SP, CS, now_nanos):
     MadsCarController.update(self, self.CP, CC, CC_SP)
@@ -346,6 +348,10 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
             self.gas = nidec_adaptive_out.gas_target
           elif not self.CP_SP.enableGasInterceptor:
             self.gas = pcm_accel / self.params.NIDEC_GAS_MAX
+
+    # serial steering MDX: collect coast-down data (any longitudinal mode); the openpilot side injects the file writer
+    if self.CP.carFingerprint in SERIAL_STEERING and self.CP.openpilotLongitudinalControl:
+      self.coast_detector.update(self.frame, CS, CC.orientationNED, pcm_accel, self.apply_brake_last, CC.longActive)
 
     # Intelligent Cruise Button Management
     can_sends.extend(IntelligentCruiseButtonManagementInterface.update(self, CC_SP, self.packer, self.frame,
