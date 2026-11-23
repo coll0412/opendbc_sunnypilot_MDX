@@ -2,7 +2,7 @@
 Coast-down data collection for the serial steering MDX.
 
 Detects coasting (nothing drives or brakes the car) every frame and hands samples to an injected sink; the openpilot
-side (sunnypilot/selfdrive/car/mdx_coast_writer.py) writes them to rolling CSV files on the device. The data is
+side (sunnypilot/selfdrive/car/mdx_data_writer.py) writes them to rolling CSV files on the device. The data is
 analyzed offline with mdx-port/tools/mdx_coastdown.py to refine the road-load curve in adaptive.py (COAST_C/COAST_K).
 
 A sample is recorded when, for at least SETTLE_S seconds:

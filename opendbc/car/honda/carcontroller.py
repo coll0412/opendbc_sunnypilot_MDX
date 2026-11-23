@@ -15,6 +15,7 @@ from opendbc.sunnypilot.car.honda.nidec_long import NidecLongMode, get_mode as g
 from opendbc.sunnypilot.car.honda.nidec_long.mapped import mapped_pcm_commands
 from opendbc.sunnypilot.car.honda.nidec_long.adaptive import NidecAdaptiveLongitudinal
 from opendbc.sunnypilot.car.honda.nidec_long.coast_logger import CoastDetector
+from opendbc.sunnypilot.car.honda.nidec_long.accel_logger import AccelLogger
 
 VisualAlert = structs.CarControl.HUDControl.VisualAlert
 LongCtrlState = structs.CarControl.Actuators.LongControlState
@@ -165,7 +166,9 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
     self.nidec_adaptive = None
     self.nidec_adaptive_failed = False
     self.nidec_long_store = None
-    self.coast_detector = CoastDetector()  # its .sink (CSV writer) is injected by the openpilot side
+    # MDX data collection; the openpilot side injects the CSV writers (.sink), None = collection off
+    self.coast_detector = CoastDetector()
+    self.accel_logger = AccelLogger()
 
   def update(self, CC, CC_SP, CS, now_nanos):
     MadsCarController.update(self, self.CP, CC, CC_SP)
@@ -345,9 +348,13 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
           elif not self.CP_SP.enableGasInterceptor:
             self.gas = pcm_accel / self.params.NIDEC_GAS_MAX
 
-    # serial steering MDX: collect coast-down data (any longitudinal mode); the openpilot side injects the file writer
+    # serial steering MDX data collection (any longitudinal mode); skipped entirely when the writers aren't injected
     if self.CP.carFingerprint in SERIAL_STEERING and self.CP.openpilotLongitudinalControl:
-      self.coast_detector.update(self.frame, CS, CC.orientationNED, pcm_accel, self.apply_brake_last, CC.longActive)
+      if self.coast_detector.sink is not None:
+        self.coast_detector.update(self.frame, CS, CC.orientationNED, pcm_accel, self.apply_brake_last, CC.longActive)
+      if self.accel_logger.sink is not None:
+        self.accel_logger.update(self.frame, CS, CC.orientationNED, accel, pcm_speed, pcm_accel, self.apply_brake_last,
+                                 CC.longActive, int(nidec_long_mode))
 
     # Intelligent Cruise Button Management
     can_sends.extend(IntelligentCruiseButtonManagementInterface.update(self, CC_SP, self.packer, self.frame,
