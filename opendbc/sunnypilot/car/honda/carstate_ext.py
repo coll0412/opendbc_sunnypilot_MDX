@@ -9,7 +9,7 @@ from enum import StrEnum
 from opendbc.car import Bus, structs
 from opendbc.can.parser import CANParser
 from opendbc.sunnypilot.car.honda.values_ext import HondaFlagsSP
-from opendbc.sunnypilot.car.honda.nidec_long import NidecLongMode, get_mode as get_nidec_long_mode
+from opendbc.sunnypilot.car.honda.nidec_long import supports_nidec_long_modes
 
 
 class CarStateExt:
@@ -25,8 +25,9 @@ class CarStateExt:
     cp = can_parsers[Bus.pt]
     cp_cam = can_parsers[Bus.cam]
 
-    # only read in ADAPTIVE mode, so the extra messages never affect canValid otherwise
-    if get_nidec_long_mode(self.CP, self.CP_SP) == NidecLongMode.ADAPTIVE:
+    # serial steering MDX only (all its longitudinal modes): used by ADAPTIVE mode and by coast-data collection
+    # (nidec_long/coast_logger.py). Other Hondas never read these, so their canValid is unaffected
+    if supports_nidec_long_modes(self.CP):
       # applied gas pedal (GAS_PEDAL 0x13C on the MDX); RPM from both messages, as MVL (ENGINE_DATA alone read 0 on the MDX)
       self.car_gas = cp.vl["GAS_PEDAL"]["CAR_GAS"]
       self.car_gas_available = True
