@@ -1,6 +1,9 @@
 import math
 import unittest
+from types import SimpleNamespace
 from unittest import mock
+
+import numpy as np
 
 from opendbc.car import gen_empty_fingerprint, structs
 from opendbc.car.car_helpers import interfaces
@@ -8,7 +11,8 @@ from opendbc.car.honda.values import CAR
 from opendbc.sunnypilot.car.honda.fingerprints_ext import FINGERPRINTS_EXT
 from opendbc.sunnypilot.car.honda.values_ext import HondaFlagsSP
 from opendbc.sunnypilot.car.honda.nidec_long import NidecLongMode, apply_mode, get_mode
-from opendbc.sunnypilot.car.honda.nidec_long import adaptive as adaptive_mod
+from opendbc.sunnypilot.car.honda.nidec_long import adaptive as adaptive_mod, road_load
+from opendbc.sunnypilot.car.honda.nidec_long.mapped import mapped_pcm_commands
 from opendbc.sunnypilot.car.honda.nidec_long.store import MemoryStore, STATE_VERSION, load_state, make_record
 
 MDX = CAR.ACURA_MDX_3G_SERIAL
@@ -153,12 +157,24 @@ class TestAdaptive(unittest.TestCase):
       self.assertEqual(out.set_me_x01, 1)
 
   def test_road_load_curve(self):
-    # measured MDX coast-down: ~0.36 m/s^2 at 20 mph, ~0.58 at 65 mph; tapered out below ~4 mph (creep)
+    # measured MDX coast-down: ~0.36 m/s^2 at 20 mph, ~0.61 at 65 mph; creep cancels it below ~8 mph
     self.assertAlmostEqual(adaptive_mod.coast_decel(20 / 2.23694), 0.359, places=2)
-    self.assertAlmostEqual(adaptive_mod.coast_decel(65 / 2.23694), 0.577, places=2)
+    self.assertAlmostEqual(adaptive_mod.coast_decel(65 / 2.23694), 0.609, places=2)
     self.assertEqual(adaptive_mod.coast_decel(0.0), 0.0)
+    self.assertEqual(adaptive_mod.coast_decel(4 / 2.23694), 0.0)
+    self.assertLess(adaptive_mod.coast_decel(5.5 / 2.23694), 0.2)
     self.assertLess(adaptive_mod.powered_road_load(29.0), adaptive_mod.coast_decel(29.0))  # no engine braking under throttle
+    self.assertAlmostEqual(road_load.wind_brake(20.0) * 4.8, road_load.coast_decel(20.0))
     self.assertNotIn("windfactor", adaptive_mod.LEARNED)
+
+  def test_mapped_gas_includes_road_load(self):
+    # holding speed (accel 0) on the highway still sends enough gas permission for the measured road load
+    hud = SimpleNamespace(speedVisible=False, setSpeed=0.0)
+    v = 29.0
+    _, wire = mapped_pcm_commands(v, 0.0, hud, max_accel=0.6, gas_max=198)
+    expected = int(np.clip((road_load.powered_road_load(v) / 1.44) / 0.6, 0.0, 1.0) * 198)
+    self.assertEqual(wire, expected)
+    self.assertGreater(wire, 0)
 
   def test_old_state_with_windfactor_loads(self):
     # learned state saved before the windfactor removal still loads; the extra key is ignored

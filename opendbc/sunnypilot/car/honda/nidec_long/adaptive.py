@@ -6,7 +6,7 @@ What it does, in short (MVL's comments carry the field evidence):
 - openpilot's longitudinal PID runs as pure feedforward (kiV = 0, set by apply_mode); a local integrator that can only
   REDUCE accel (pos_limit 0) corrects overshoot, so there is no positive wind-up
 - PCM_SPEED = vEgo + speedfactor * accel + speedalpha (two speed bands), learned against the measured response
-- PCM_GAS from accel + hill + measured road load (COAST_* below, replaces MVL's learned windfactor), scaled by a
+- PCM_GAS from accel + hill + measured road load (road_load.py, replaces MVL's learned windfactor), scaled by a
   learned gas factor, then through a feedforward model of
   the PCM's own smoothing (average_factor), with a rise clip and recovery windows after brake/override/launch
 - launch governor from standstill, extra brake PID, learned saturation accel
@@ -24,6 +24,8 @@ import json
 from opendbc.car import ACCELERATION_DUE_TO_GRAVITY, DT_CTRL, rate_limit, structs
 from opendbc.car.carlog import carlog
 from opendbc.car.common.pid import PIDController
+from opendbc.sunnypilot.car.honda.nidec_long.road_load import coast_decel, powered_road_load  # noqa: F401  (tests use adaptive.coast_decel)
+from opendbc.sunnypilot.car.honda.nidec_long.road_load import wind_brake as road_load_wind_brake
 from opendbc.sunnypilot.car.honda.nidec_long.store import load_seed, load_state, save_state
 
 LongCtrlState = structs.CarControl.Actuators.LongControlState
@@ -35,25 +37,8 @@ SAVE_INTERVAL_FRAMES = 6000  # 60 s, as MVL
 # dropped ACC_STATUS 0.4 s later; mapped mode, which sends 0/0 during overrides, never does). So send 0/0 instead.
 MIRROR_DRIVER_GAS = False
 
-# Road load, replacing MVL's learned windfactor. Measured MDX coast-down (mdx-port/tools/mdx_coastdown.py, 99 drive-log
-# files, ~108 s of settled coasting, grade corrected, 2026-11-22): decel = COAST_C + COAST_K * v^2, consistent from ~5 to
-# 70 mph and stable to the filter settings (c 0.33-0.35, k 2.7-2.9e-4). MVL's v^2 table had k = 2.72e-4 but no constant,
-# and its windfactor (also scaling openpilot's LINEAR brake-side table, and only allowed to grow while braking) ran away
-# to its 3.0 cap on the MDX: ~1.77 m/s^2 of "free" slowing at 65 mph vs 0.58 measured, which delayed braking at speed.
-COAST_C = 0.336      # m/s^2, rolling resistance + engine/driveline braking in gear (what lifting off gives you)
-COAST_K = 2.86e-4    # 1/m, aerodynamic drag
-ROLLING_C = 0.11     # m/s^2, rolling resistance only: the engine-braking part disappears under throttle
-COAST_TAPER_BP = [0.5, 2.0]  # m/s, below ~4 mph creep takes over (no data there): blend the free slowing out
-
-
-def coast_decel(v_ego: float) -> float:
-  """Slowing (m/s^2) the car gets for free when neither gas nor brake is applied."""
-  return (COAST_C + COAST_K * v_ego ** 2) * float(np.interp(v_ego, COAST_TAPER_BP, [0.0, 1.0]))
-
-
-def powered_road_load(v_ego: float) -> float:
-  """Drag (m/s^2) the engine has to overcome while driving."""
-  return ROLLING_C + COAST_K * v_ego ** 2
+# Road load (replaces MVL's learned windfactor, which ran away to its 3.0 cap on the MDX: ~1.77 m/s^2 of "free" slowing
+# at 65 mph vs 0.6 measured, delaying braking at speed): measured curve in road_load.py
 
 # learned values: default, (min, max) -- MVL's defaults and runtime clips
 LEARNED = {
@@ -199,7 +184,7 @@ class NidecAdaptiveLongitudinal:
     hill_brake = math.sin(self.pitch) * ACCELERATION_DUE_TO_GRAVITY
 
     # free slowing from road load, in brake units (1.0 ~ 4.8 m/s^2): subtracted from the brake request
-    wind_brake = coast_decel(out.vEgo) / 4.8
+    wind_brake = road_load_wind_brake(out.vEgo)
 
     if CC.longActive:
       if (actuators.longControlState in (LongCtrlState.pid, LongCtrlState.stopping)) and \

@@ -25,7 +25,7 @@ Not ported: Bosch paths, lateral `latFactors` learner, MVL's reuse of actuator o
 (`speed=nidec_pid_factor`, `gas=average_factor`, ...); learned values are logged with carlog instead.
 **Deliberate departures:** MVL's learned `windfactor` (scaling both its v^2 gas-side drag table and openpilot's linear
 brake-side `wind_brake`) is replaced by a measured MDX road-load curve, `coast_decel()` / `powered_road_load()` with
-COAST_C/COAST_K/ROLLING_C (from mdx-port/tools/mdx_coastdown.py). The driver-gas mirror is disabled (MIRROR_DRIVER_GAS).
+COAST_C/COAST_K/ROLLING_C in road_load.py (from mdx-port/tools/mdx_coastdown.py). The driver-gas mirror is disabled (MIRROR_DRIVER_GAS).
 Kept from sunnypilot instead of MVL: `pcm_override = True` in BRAKE_COMMAND, NIDEC_ACCEL_MAX 1.6 (MVL 2.0).
 
 ## Re-sync with a newer MVL

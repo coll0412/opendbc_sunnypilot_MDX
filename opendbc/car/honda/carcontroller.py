@@ -14,6 +14,7 @@ from opendbc.sunnypilot.car.honda.icbm import IntelligentCruiseButtonManagementI
 from opendbc.sunnypilot.car.honda.eps_mod import EpsModCarController
 from opendbc.sunnypilot.car.honda.nidec_long import NidecLongMode, get_mode as get_nidec_long_mode
 from opendbc.sunnypilot.car.honda.nidec_long.mapped import mapped_pcm_commands
+from opendbc.sunnypilot.car.honda.nidec_long.road_load import wind_brake as mdx_wind_brake
 from opendbc.sunnypilot.car.honda.nidec_long.adaptive import NidecAdaptiveLongitudinal
 from opendbc.sunnypilot.car.honda.nidec_long.coast_logger import CoastDetector
 from opendbc.sunnypilot.car.honda.nidec_long.accel_logger import AccelLogger
@@ -278,7 +279,9 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
       pcm_speed = float(np.interp(gas - brake, pcm_speed_BP, pcm_speed_V))
       pcm_accel = int(1.0 * self.params.NIDEC_GAS_MAX)
     elif nidec_long_mode == NidecLongMode.MAPPED:
-      # MDX default: continuous PCM speed target capped at the set speed, drag in the gas limit (nidec_long/mapped.py)
+      # MDX default: continuous PCM speed target capped at the set speed, drag in the gas limit (nidec_long/mapped.py);
+      # the brake side subtracts the measured free slowing instead of the stock wind_brake table
+      wind_brake = mdx_wind_brake(CS.out.vEgo)
       pcm_speed, pcm_accel = mapped_pcm_commands(CS.out.vEgo, accel, hud_control, max_accel, self.params.NIDEC_GAS_MAX)
     else:
       pcm_speed_V = [0.0,
