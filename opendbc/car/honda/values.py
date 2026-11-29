@@ -451,7 +451,7 @@ class CAR(Platforms):
   # LKAS/CAN adapter board (LINInterfaceV2) on the camera bus, see SERIAL_STEERING
   ACURA_MDX_3G_SERIAL = HondaNidecPlatformConfig(
     [HondaCarDocs("Acura MDX 2018", "AcuraWatch Plus, requires LKAS/CAN adapter board")],
-    CarSpecs(wheelbase=2.82, steerRatio=15.66, centerToFrontRatio=0.428, tireStiffnessFactor=0.444),  # as spec
+    CarSpecs(mass=4204 * CV.LB_TO_KG, wheelbase=2.82, steerRatio=15.66, centerToFrontRatio=0.428, tireStiffnessFactor=0.444),  # as spec
     radar_dbc_dict('acura_mdx_2018_can_generated'),
     flags=HondaFlags.NIDEC_ALT_SCM_MESSAGES | HondaFlags.HAS_ALL_DOOR_STATES,
   )
