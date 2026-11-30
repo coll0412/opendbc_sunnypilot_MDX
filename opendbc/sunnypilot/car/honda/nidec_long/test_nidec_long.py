@@ -50,7 +50,7 @@ class TestNidecLongModes(unittest.TestCase):
 
   def test_apply_mode(self):
     for mode, flag, ki, delay in ((NidecLongMode.STOCK, HondaFlagsSP.NIDEC_LONG_STOCK, 1.2, 0.15),
-                                  (NidecLongMode.MAPPED, 0, 0.6, 0.5),
+                                  (NidecLongMode.MAPPED, 0, 0.6, 0.85),
                                   (NidecLongMode.ADAPTIVE, HondaFlagsSP.NIDEC_LONG_ADAPTIVE, 0.0, 0.15)):
       CP, CP_SP = get_params()
       self.assertEqual(apply_mode(CP, CP_SP, int(mode)), mode)
