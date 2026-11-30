@@ -7,7 +7,7 @@ import numpy as np
 
 from opendbc.car import gen_empty_fingerprint, structs
 from opendbc.car.car_helpers import interfaces
-from opendbc.car.honda.values import CAR
+from opendbc.car.honda.values import CAR, SerialSteeringLongitudinal
 from opendbc.sunnypilot.car.honda.fingerprints_ext import FINGERPRINTS_EXT
 from opendbc.sunnypilot.car.honda.values_ext import HondaFlagsSP
 from opendbc.sunnypilot.car.honda.nidec_long import NidecLongMode, apply_mode, get_mode
@@ -157,9 +157,9 @@ class TestAdaptive(unittest.TestCase):
       self.assertEqual(out.set_me_x01, 1)
 
   def test_road_load_curve(self):
-    # measured MDX coast-down: ~0.36 m/s^2 at 20 mph, ~0.61 at 65 mph; creep cancels it below ~8 mph
-    self.assertAlmostEqual(adaptive_mod.coast_decel(20 / 2.23694), 0.359, places=2)
-    self.assertAlmostEqual(adaptive_mod.coast_decel(65 / 2.23694), 0.609, places=2)
+    # measured MDX coast-down (pitch bias removed): ~0.26 m/s^2 at 20 mph, ~0.53 at 65 mph; creep cancels it below ~8 mph
+    self.assertAlmostEqual(adaptive_mod.coast_decel(20 / 2.23694), 0.258, places=2)
+    self.assertAlmostEqual(adaptive_mod.coast_decel(65 / 2.23694), 0.526, places=2)
     self.assertEqual(adaptive_mod.coast_decel(0.0), 0.0)
     self.assertEqual(adaptive_mod.coast_decel(4 / 2.23694), 0.0)
     self.assertLess(adaptive_mod.coast_decel(5.5 / 2.23694), 0.2)
@@ -175,6 +175,25 @@ class TestAdaptive(unittest.TestCase):
     expected = int(np.clip((road_load.powered_road_load(v) / 1.44) / 0.6, 0.0, 1.0) * 198)
     self.assertEqual(wire, expected)
     self.assertGreater(wire, 0)
+
+  def test_mapped_speed_target_includes_hold(self):
+    # accel 0 aims PCM_SPEED above vEgo by the hold lead (the PCM coasts at PCM_SPEED = vEgo)
+    hud = SimpleNamespace(speedVisible=False, setSpeed=0.0)
+    lead_time = SerialSteeringLongitudinal.SPEED_LEAD_TIME
+    for v in (12.0, 26.0):
+      speed, _ = mapped_pcm_commands(v, 0.0, hud, max_accel=0.6, gas_max=198)
+      self.assertAlmostEqual(speed - v, lead_time * road_load.powered_road_load(v), places=5)
+    self.assertTrue(0.5 < mapped_pcm_commands(12.0, 0.0, hud, 0.6, 198)[0] - 12.0 < 0.8)  # ~0.6 m/s measured in town
+    self.assertTrue(1.0 < mapped_pcm_commands(26.0, 0.0, hud, 0.6, 198)[0] - 26.0 < 1.6)  # ~1.0 m/s measured on the highway
+    # braking still aims below vEgo
+    self.assertLess(mapped_pcm_commands(26.0, -1.0, hud, 0.6, 198)[0], 26.0)
+
+  def test_mapped_set_speed_cap_includes_hold(self):
+    hud = SimpleNamespace(speedVisible=True, setSpeed=27.0)
+    v = 26.5
+    speed, _ = mapped_pcm_commands(v, 1.0, hud, max_accel=0.6, gas_max=198)
+    hold = SerialSteeringLongitudinal.SPEED_LEAD_TIME * road_load.powered_road_load(v)
+    self.assertAlmostEqual(speed, 27.0 + hold, places=5)
 
   def test_old_state_with_windfactor_loads(self):
     # learned state saved before the windfactor removal still loads; the extra key is ignored

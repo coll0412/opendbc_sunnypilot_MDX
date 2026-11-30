@@ -84,7 +84,6 @@ class SerialSteeringLimits:
 # at 65 mph, which the stock mapping left to the PID integrator
 class SerialSteeringLongitudinal:
   SPEED_LEAD_TIME = 4.0                       # PCM_SPEED = vEgo + this * accel (s); MVL speedfactor default
-  SET_SPEED_MARGIN = 0.5                      # m/s (~1 mph): PCM_SPEED never exceeds the set speed by more than this
   KI_BP = [0., 5., 35.]
   KI_V = [0.6, 0.4, 0.25]                     # half of the Nidec default: the integrator no longer carries drag
 
