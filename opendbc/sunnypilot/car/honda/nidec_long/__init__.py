@@ -61,5 +61,5 @@ def apply_mode(CP: structs.CarParams, CP_SP: structs.CarParamsSP, mode: int) -> 
   else:
     L = SerialSteeringLongitudinal
     CP.longitudinalTuning.kiBP, CP.longitudinalTuning.kiV = L.KI_BP, L.KI_V
-    CP.longitudinalActuatorDelay = 0.5
+    CP.longitudinalActuatorDelay = L.ACTUATOR_DELAY
   return mode

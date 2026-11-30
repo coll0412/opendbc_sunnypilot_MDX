@@ -97,6 +97,9 @@ class SerialSteeringLimits:
 # Drive logs: throttle responds ~1.3 s after the accel command (brakes ~0.2 s), and holding speed needs ~0.3 m/s^2
 # at 65 mph, which the stock mapping left to the PID integrator
 class SerialSteeringLongitudinal:
+  # actuators.accel -> aEgo lag in mapped mode, route 00000064 (2026-11-29): 0.85 s (PCM_GAS -> applied gas ~0.45 s,
+  # then the powertrain). At 0.5 s the planner/PID let off too late and cycled gas/brake every ~3 s after overrides
+  ACTUATOR_DELAY = 0.85                       # s, CP.longitudinalActuatorDelay in mapped mode
   SPEED_LEAD_TIME = 4.0                       # PCM_SPEED = vEgo + this * accel (s); MVL speedfactor default
   KI_BP = [0., 5., 35.]
   KI_V = [0.6, 0.4, 0.25]                     # half of the Nidec default: the integrator no longer carries drag
